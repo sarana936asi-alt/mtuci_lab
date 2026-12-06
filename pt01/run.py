@@ -148,8 +148,132 @@ if __name__ == "__main__":
         "generation": generations
     }
     
+        # ... (твой предыдущий код сохранения bigram.json) ...
     bigram_path = os.path.join(ARTIFACTS_DIR, "bigram.json")
     with open(bigram_path, "w", encoding="utf-8") as f:
         json.dump(bigram_data, f, ensure_ascii=False, indent=2)
         
     print("Готово! Файл bigram.json сохранен в папку artifacts.")
+
+    # ==========================================
+    # НОВАЯ ЧАСТЬ: ОБУЧЕНИЕ BPE-ТОКЕНИЗАТОРА
+    # ==========================================
+    import sys
+    print("\nЗапускаем обучение BPE...")
+    
+    # Проверяем флаг --fast
+    fast_mode = "--fast" in sys.argv
+    num_merges = 200 if fast_mode else 1500
+    print(f"Режим: {'Fast' if fast_mode else 'Full'}. Количество слияний: {num_merges}")
+
+    # 1. Считаем частоты слов во ВСЕМ корпусе
+    word_freqs = Counter(words)
+    
+    # Берем только слова с частотой >= 2, чтобы не тормозило
+    vocab_for_bpe = {w: c for w, c in word_freqs.items() if c >= 2}
+
+    # Превращаем слова в списки символов с маркером конца слова
+    def word_to_chars(word):
+        return list(word) + ["</w>"]
+
+    # Создаем рабочую структуру для BPE: список списков символов + частоты
+    bpe_vocab = []
+    for w, freq in vocab_for_bpe.items():
+        bpe_vocab.append((word_to_chars(w), freq))
+
+    merges = []
+    
+    # Цикл обучения слияний
+    for i in range(num_merges):
+        if i % 100 == 0 and i > 0:
+            print(f"  Слияние {i} из {num_merges}...")
+            
+        pair_counts = Counter()
+        # Считаем пары
+        for symbols, freq in bpe_vocab:
+            for j in range(len(symbols) - 1):
+                pair = (symbols[j], symbols[j+1])
+                pair_counts[pair] += freq
+
+        if not pair_counts:
+            break
+
+        # Находим самую частую пару
+        best_pair = max(pair_counts, key=pair_counts.get)
+        merges.append(best_pair)
+
+        # Применяем слияние (склеиваем пару) во всех словах
+        new_vocab = []
+        for symbols, freq in bpe_vocab:
+            new_symbols = []
+            j = 0
+            while j < len(symbols):
+                if j < len(symbols) - 1 and symbols[j] == best_pair[0] and symbols[j+1] == best_pair[1]:
+                    new_symbols.append(best_pair[0] + best_pair[1])
+                    j += 2
+                else:
+                    new_symbols.append(symbols[j])
+                    j += 1
+            new_vocab.append((new_symbols, freq))
+        bpe_vocab = new_vocab
+
+    print("Обучение BPE завершено.")
+
+    # 2. Функция применения слияний к любому слову
+    def apply_bpe(word, merges_list):
+        symbols = word_to_chars(word)
+        for a, b in merges_list:
+            new_symbols = []
+            i = 0
+            while i < len(symbols):
+                if i < len(symbols) - 1 and symbols[i] == a and symbols[i+1] == b:
+                    new_symbols.append(a + b)
+                    i += 2
+                else:
+                    new_symbols.append(symbols[i])
+                    i += 1
+            symbols = new_symbols
+        return symbols
+
+    # 3. Считаем статистику BPE
+    print("Считаем статистику BPE...")
+    total_chars = sum(len(w) for w in words) # Количество букв
+    total_tokens_bpe = 0
+    
+    # Применяем к каждому уникальному слову и умножаем на его частоту
+    unique_tokens = set()
+    for w, freq in word_freqs.items():
+        tokens = apply_bpe(w, merges)
+        unique_tokens.update(tokens)
+        total_tokens_bpe += len(tokens) * freq
+
+    tokens_per_word = total_tokens_bpe / total_words
+    compression = total_chars / total_tokens_bpe
+
+    # Примеры разбиения
+    examples = {}
+    for test_word in ["наполеон", "сказала", "неудовольствие"]:
+        examples[test_word] = apply_bpe(test_word, merges)
+
+    # 4. Сохраняем bpe.json
+    print("Сохраняем bpe.json...")
+    bpe_data = {
+        "num_merges": len(merges),
+        "vocab_size": len(unique_tokens),
+        "merges": merges,
+        "stats": {
+            "chars": total_chars,
+            "words": total_words,
+            "tokens_bpe": total_tokens_bpe,
+            "tokens_per_word": tokens_per_word,
+            "compression_vs_chars": compression
+        },
+        "examples": examples
+    }
+
+    bpe_path = os.path.join(ARTIFACTS_DIR, "bpe.json")
+    with open(bpe_path, "w", encoding="utf-8") as f:
+        json.dump(bpe_data, f, ensure_ascii=False, indent=2)
+
+    print("Готово! Файл bpe.json сохранен в папку artifacts.")
+    print(f"Пример разбиения 'наполеон': {examples['наполеон']}")
