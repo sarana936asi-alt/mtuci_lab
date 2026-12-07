@@ -200,17 +200,13 @@ if __name__ == "__main__":
     steps = 200 if fast_mode else 2000
     batch_size = 16 if fast_mode else 32
     log_interval = 25 if fast_mode else 100
-    sample_steps = [0, 50, 100, steps-1] if fast_mode else [0, 100, 500, steps-1]
+    # ИСПРАВЛЕНО ЗДЕСЬ: последний элемент теперь steps, а не steps-1
+    sample_steps = [0, 50, 100, steps] if fast_mode else [0, 100, 500, steps]
     
     train_data, val_data, vocab_size, t2i, i2t, all_words, merges = prepare_data()
     model = TinyTransformer(vocab_size).to(device)
     n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
     
-    config = {"vocab_size": vocab_size, "d_model": 128, "n_layers": 4, "n_heads": 4, "d_ff": 512, "context": 128, 
-              "n_params": n_params, "steps": steps, "batch": batch_size, "lr": 1e-3, "seed": SEED, 
-              "train_tokens": len(train_data), "val_tokens": len(val_data), "bpe_merges": 1500, "device": str(device)}
-    with open(os.path.join(ARTIFACTS_DIR, "tiny_config.json"), "w", encoding="utf-8") as f: json.dump(config, f, indent=2)
-        
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
     val_x, val_y = get_batch(val_data, 20, 128, device)
     history, samples = [], []
@@ -219,24 +215,44 @@ if __name__ == "__main__":
     print(f"--- ОБУЧЕНИЕ ({'FAST' if fast_mode else 'FULL'}) ---")
     start_time = time.time()
     
-    for step in range(steps):
-        if step % log_interval == 0 or step == steps - 1:
+    # ИСПРАВЛЕНО ЗДЕСЬ: цикл теперь идет до steps + 1, чтобы последний шаг был ровно steps
+    for step in range(steps + 1):
+        if step % log_interval == 0 or step == steps:
             model.eval()
             with torch.no_grad():
+                # Считаем лосс на случайном куске train и на фиксированном val
+                tx, ty = get_batch(train_data, batch_size, 128, device)
+                train_loss = F.cross_entropy(model(tx).view(-1, vocab_size), ty.view(-1)).item()
                 val_loss = F.cross_entropy(model(val_x).view(-1, vocab_size), val_y.view(-1)).item()
-            print(f"Шаг {step:4d} | Val Loss: {val_loss:.4f}")
-            history.append([step, val_loss, val_loss])
+                
+            print(f"Шаг {step:4d} | Train Loss: {train_loss:.4f} | Val Loss: {val_loss:.4f}")
+            history.append([step, train_loss, val_loss])
             
             if step in sample_steps:
                 txt, _ = generate(model, prompt, t2i, i2t, 60, 0.8, device=device)
                 samples.append({"step": step, "text": txt})
+                print(f"  [Образец] {txt[:50]}...")
             model.train()
             
-        x, y = get_batch(train_data, batch_size, 128, device)
-        loss = F.cross_entropy(model(x).view(-1, vocab_size), y.view(-1))
-        optimizer.zero_grad(); loss.backward(); optimizer.step()
+        # Делаем шаг обучения, только если это не финальный "оценочный" шаг
+        if step < steps:
+            x, y = get_batch(train_data, batch_size, 128, device)
+            loss = F.cross_entropy(model(x).view(-1, vocab_size), y.view(-1))
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
 
-    print(f"Время обучения: {(time.time() - start_time)/60:.2f} мин.")
+    end_time = time.time()
+    train_minutes = (end_time - start_time) / 60
+    print(f"Время обучения: {train_minutes:.2f} мин.")
+    
+    # Перезаписываем конфиг уже с реальным временем обучения
+    config = {"vocab_size": vocab_size, "d_model": 128, "n_layers": 4, "n_heads": 4, "d_ff": 512, "context": 128, 
+              "n_params": n_params, "steps": steps, "batch": batch_size, "lr": 1e-3, "seed": SEED, 
+              "train_tokens": len(train_data), "val_tokens": len(val_data), "bpe_merges": 1500, "device": str(device),
+              "train_minutes": round(train_minutes, 2)}
+    with open(os.path.join(ARTIFACTS_DIR, "tiny_config.json"), "w", encoding="utf-8") as f: json.dump(config, f, indent=2)
+    
     with open(os.path.join(ARTIFACTS_DIR, "train_curve.csv"), "w", newline="", encoding="utf-8") as f:
         csv.writer(f).writerows([["step", "train_loss", "val_loss"]] + history)
     with open(os.path.join(ARTIFACTS_DIR, "samples.json"), "w", encoding="utf-8") as f:
