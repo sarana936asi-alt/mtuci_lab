@@ -6,7 +6,7 @@ import random
 import json
 from collections import Counter
 import sys
-
+#check
 CORPUS_URL = "https://raw.githubusercontent.com/nevmenandr/word2vec-russian-novels/master/books_before/WarAndPeace.txt"
 CORPUS_PATH = os.path.join(os.path.dirname(__file__), "corpus.txt")
 ARTIFACTS_DIR = os.path.join(os.path.dirname(__file__), "artifacts")
