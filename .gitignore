@@ -1,5 +1,7 @@
 ﻿corpus.txt
 pt01/corpus.txt
+pt02/corpus.txt
 __pycache__/
 *.pyc
 .vscode/
+*.pt
