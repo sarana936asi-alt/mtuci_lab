@@ -200,7 +200,6 @@ if __name__ == "__main__":
     steps = 200 if fast_mode else 2000
     batch_size = 16 if fast_mode else 32
     log_interval = 25 if fast_mode else 100
-    # ИСПРАВЛЕНО ЗДЕСЬ: последний элемент теперь steps, а не steps-1
     sample_steps = [0, 50, 100, steps] if fast_mode else [0, 100, 500, steps]
     
     train_data, val_data, vocab_size, t2i, i2t, all_words, merges = prepare_data()
@@ -215,12 +214,10 @@ if __name__ == "__main__":
     print(f"--- ОБУЧЕНИЕ ({'FAST' if fast_mode else 'FULL'}) ---")
     start_time = time.time()
     
-    # ИСПРАВЛЕНО ЗДЕСЬ: цикл теперь идет до steps + 1, чтобы последний шаг был ровно steps
     for step in range(steps + 1):
         if step % log_interval == 0 or step == steps:
             model.eval()
             with torch.no_grad():
-                # Считаем лосс на случайном куске train и на фиксированном val
                 tx, ty = get_batch(train_data, batch_size, 128, device)
                 train_loss = F.cross_entropy(model(tx).view(-1, vocab_size), ty.view(-1)).item()
                 val_loss = F.cross_entropy(model(val_x).view(-1, vocab_size), val_y.view(-1)).item()
@@ -230,11 +227,12 @@ if __name__ == "__main__":
             
             if step in sample_steps:
                 txt, _ = generate(model, prompt, t2i, i2t, 60, 0.8, device=device)
-                samples.append({"step": step, "text": txt})
-                print(f"  [Образец] {txt[:50]}...")
+                # ИСПРАВЛЕНО ЗДЕСЬ: приклеиваем затравку к тексту
+                full_txt = prompt + " " + txt
+                samples.append({"step": step, "text": full_txt})
+                print(f"  [Образец] {full_txt[:50]}...")
             model.train()
             
-        # Делаем шаг обучения, только если это не финальный "оценочный" шаг
         if step < steps:
             x, y = get_batch(train_data, batch_size, 128, device)
             loss = F.cross_entropy(model(x).view(-1, vocab_size), y.view(-1))
@@ -246,7 +244,6 @@ if __name__ == "__main__":
     train_minutes = (end_time - start_time) / 60
     print(f"Время обучения: {train_minutes:.2f} мин.")
     
-    # Перезаписываем конфиг уже с реальным временем обучения
     config = {"vocab_size": vocab_size, "d_model": 128, "n_layers": 4, "n_heads": 4, "d_ff": 512, "context": 128, 
               "n_params": n_params, "steps": steps, "batch": batch_size, "lr": 1e-3, "seed": SEED, 
               "train_tokens": len(train_data), "val_tokens": len(val_data), "bpe_merges": 1500, "device": str(device),
@@ -264,20 +261,25 @@ if __name__ == "__main__":
     runs = []
     
     txt, ids = generate(model, prompt, t2i, i2t, max_new, temperature=0, device=device)
-    runs.append({"name": "greedy", "temperature": 0, "top_p": None, "text": txt, "ids": ids, "n_tokens": len(ids), "loop_start": find_loop(ids)})
-    print(f"Greedy: {txt}")
+    # ИСПРАВЛЕНО ЗДЕСЬ
+    full_txt = prompt + " " + txt
+    runs.append({"name": "greedy", "temperature": 0, "top_p": None, "text": full_txt, "ids": ids, "n_tokens": len(ids), "loop_start": find_loop(ids)})
+    print(f"Greedy: {full_txt}")
     
     txt, ids = generate(model, prompt, t2i, i2t, max_new, temperature=0.7, device=device)
-    runs.append({"name": "t0.7", "temperature": 0.7, "top_p": None, "text": txt, "ids": ids, "n_tokens": len(ids)})
-    print(f"T=0.7: {txt}")
+    full_txt = prompt + " " + txt
+    runs.append({"name": "t0.7", "temperature": 0.7, "top_p": None, "text": full_txt, "ids": ids, "n_tokens": len(ids)})
+    print(f"T=0.7: {full_txt}")
     
     txt, ids = generate(model, prompt, t2i, i2t, max_new, temperature=1.5, device=device)
-    runs.append({"name": "t1.5", "temperature": 1.5, "top_p": None, "text": txt, "ids": ids, "n_tokens": len(ids)})
-    print(f"T=1.5: {txt}")
+    full_txt = prompt + " " + txt
+    runs.append({"name": "t1.5", "temperature": 1.5, "top_p": None, "text": full_txt, "ids": ids, "n_tokens": len(ids)})
+    print(f"T=1.5: {full_txt}")
     
     txt, ids = generate(model, prompt, t2i, i2t, max_new, temperature=1.0, top_p=0.9, device=device)
-    runs.append({"name": "top_p0.9", "temperature": 1.0, "top_p": 0.9, "text": txt, "ids": ids, "n_tokens": len(ids)})
-    print(f"Top-p 0.9: {txt}")
+    full_txt = prompt + " " + txt
+    runs.append({"name": "top_p0.9", "temperature": 1.0, "top_p": 0.9, "text": full_txt, "ids": ids, "n_tokens": len(ids)})
+    print(f"Top-p 0.9: {full_txt}")
     
     with open(os.path.join(ARTIFACTS_DIR, "generation.json"), "w", encoding="utf-8") as f:
         json.dump({"model": "tiny", "prompt": prompt, "max_new_tokens": max_new, "runs": runs}, f, ensure_ascii=False, indent=2)

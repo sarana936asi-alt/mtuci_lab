@@ -14,5 +14,5 @@
   "val_tokens": 137555,
   "bpe_merges": 1500,
   "device": "cpu",
-  "train_minutes": 0.73
+  "train_minutes": 0.66
 }
